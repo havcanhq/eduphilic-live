@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eduphilic Live Test</title>
+<style>
+  :root{
+    --bg:#f5f3ee; --ink:#16213a; --muted:#5d6579; --line:#d9d5ca;
+    --panel:#ffffff; --accent:#d98a00; --accent-ink:#1a1200; --ok:#1c7c4d; --bad:#b3261e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.5;padding:16px}
+  main{max-width:720px;margin:0 auto}
+  h1{font-size:1.4rem;margin:8px 0 4px}
+  p.sub{margin:0 0 20px;color:var(--muted)}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  label{display:block;font-weight:600;margin:12px 0 4px;font-size:.92rem}
+  input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:1rem;background:#fff;color:var(--ink)}
+  input:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .hint{font-size:.85rem;color:var(--muted);margin-top:4px}
+  button{font:inherit;font-weight:600;padding:11px 18px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  button.ghost{background:transparent;color:var(--ink)}
+  button.danger{background:var(--bad);border-color:var(--bad)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+  .status{font-size:.95rem}
+  .status.ok{color:var(--ok)} .status.bad{color:var(--bad)}
+  .stage{background:#0d1220;border-radius:12px;overflow:hidden;position:relative;aspect-ratio:16/9;display:flex;align-items:center;justify-content:center}
+  .stage video{width:100%;height:100%;object-fit:contain;background:#0d1220}
+  .stage .empty{position:absolute;color:#c8cee0;padding:16px;text-align:center}
+  .links{display:grid;gap:8px;margin-top:10px}
+  .link{display:flex;gap:8px;align-items:center}
+  .link input{font-size:.8rem}
+  .link span{min-width:84px;font-weight:600;font-size:.9rem}
+  .hidden{display:none !important}
+  @media (prefers-reduced-motion:no-preference){ button{transition:transform .08s} button:active{transform:scale(.98)} }
+</style>
+</head>
+<body>
+<main>
+
+  <!-- TEACHER SETUP -->
+  <section id="teacherSetup">
+    <h1>Eduphilic live test: teacher</h1>
+    <p class="sub">Use this on the laptop. Keys stay in this browser tab and are never saved.</p>
+    <div class="panel">
+      <label for="url">LiveKit URL</label>
+      <input id="url" value="wss://eduphilic-live-umzjsjqz.livekit.cloud" autocomplete="off" spellcheck="false">
+
+      <label for="room">Room name</label>
+      <input id="room" value="class-test" autocomplete="off" spellcheck="false">
+
+      <label for="key">API key</label>
+      <input id="key" autocomplete="off" spellcheck="false" placeholder="starts with API...">
+
+      <label for="secret">API secret</label>
+      <input id="secret" type="password" autocomplete="off" spellcheck="false" placeholder="paste your secret here">
+      <div class="hint">Paste it only on this page, on your own laptop. Do not share it with anyone.</div>
+
+      <label for="count">Number of student links</label>
+      <input id="count" type="number" min="1" max="10" value="3">
+
+      <div class="row">
+        <button id="goLive" class="primary">Go live</button>
+        <span id="setupStatus" class="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEACHER LIVE -->
+  <section id="teacherLive" class="hidden">
+    <h1>You are live</h1>
+    <p class="sub" id="liveSub">Send one link to each student phone, then ask them to open it.</p>
+    <div class="stage"><video id="selfVideo" autoplay playsinline muted></video></div>
+    <div class="row">
+      <span id="liveStatus" class="status ok">Connected</span>
+      <span id="peerCount" class="status">Students connected: 0</span>
+    </div>
+    <div class="row">
+      <button id="toggleCam" class="ghost">Camera off</button>
+      <button id="toggleMic" class="ghost">Mute mic</button>
+      <button id="endClass" class="danger">End class</button>
+    </div>
+    <div class="panel" style="margin-top:16px">
+      <strong>Student links</strong>
+      <div class="hint">Each link is for one phone. Opening the same link on two phones will kick the first one out.</div>
+      <div id="links" class="links"></div>
+    </div>
+  </section>
+
+  <!-- STUDENT -->
+  <section id="student" class="hidden">
+    <h1>Eduphilic live class</h1>
+    <p class="sub" id="studentSub">Tap the button to join.</p>
+    <div class="stage">
+      <div id="studentStage" style="width:100%;height:100%"></div>
+      <div id="waiting" class="empty hidden">Waiting for the teacher to start the video…</div>
+    </div>
+    <div class="row">
+      <button id="joinBtn" class="primary">Join class</button>
+      <button id="soundBtn" class="ghost hidden">Tap to turn on sound</button>
+      <button id="leaveBtn" class="ghost hidden">Leave</button>
+      <span id="studentStatus" class="status"></span>
+    </div>
+  </section>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.5.7/dist/livekit-client.umd.js"></script>
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const { Room, RoomEvent, Track } = window.LivekitClient;
+  const enc = new TextEncoder();
+
+  /* ---------- token helpers (HS256 JWT signed in the browser) ---------- */
+  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  const b64uStr = s => b64u(enc.encode(s));
+
+  async function makeToken(key, secret, identity, name, room, canPublish, ttlSeconds){
+    const now = Math.floor(Date.now()/1000);
+    const header = { alg:'HS256', typ:'JWT' };
+    const payload = {
+      iss:key, sub:identity, name:name, nbf:now-10, exp:now+ttlSeconds,
+      video:{ room:room, roomJoin:true, canPublish:canPublish, canSubscribe:true, canPublishData:canPublish }
+    };
+    const data = b64uStr(JSON.stringify(header)) + '.' + b64uStr(JSON.stringify(payload));
+    const k = await crypto.subtle.importKey('raw', enc.encode(secret), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+    const sig = await crypto.subtle.sign('HMAC', k, enc.encode(data));
+    return data + '.' + b64u(sig);
+  }
+
+  function packPass(obj){ return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''); }
+  function unpackPass(s){
+    s = s.replace(/-/g,'+').replace(/_/g,'/');
+    while (s.length % 4) s += '=';
+    return JSON.parse(decodeURIComponent(escape(atob(s))));
+  }
+
+  /* ---------- which view? ---------- */
+  const hash = location.hash || '';
+  if (hash.startsWith('#s=')) { startStudent(); } else { startTeacher(); }
+
+  /* ================= TEACHER ================= */
+  function startTeacher(){
+    $('teacherSetup').classList.remove('hidden');
+    let room = null;
+
+    $('goLive').addEventListener('click', async () => {
+      const url = $('url').value.trim();
+      const roomName = $('room').value.trim();
+      const key = $('key').value.trim();
+      const secret = $('secret').value.trim();
+      const count = Math.max(1, Math.min(10, parseInt($('count').value,10) || 3));
+      const st = $('setupStatus');
+      st.className = 'status';
+
+      if (!url || !roomName || !key || !secret) { st.textContent = 'Fill in all fields first.'; st.classList.add('bad'); return; }
+      if (!window.isSecureContext) { st.textContent = 'This page must open on https. Use the hosted link, not a local file.'; st.classList.add('bad'); return; }
+
+      $('goLive').disabled = true;
+      st.textContent = 'Connecting…';
+      try {
+        const teacherToken = await makeToken(key, secret, 'teacher', 'Sir', roomName, true, 4*3600);
+        room = new Room({ adaptiveStream:true, dynacast:true });
+        const updateCount = () => { $('peerCount').textContent = 'Students connected: ' + room.remoteParticipants.size; };
+        room.on(RoomEvent.ParticipantConnected, updateCount);
+        room.on(RoomEvent.ParticipantDisconnected, updateCount);
+        room.on(RoomEvent.Disconnected, () => { $('liveStatus').textContent = 'Disconnected'; $('liveStatus').className = 'status bad'; });
+
+        await room.connect(url, teacherToken);
+        await room.localParticipant.setCameraEnabled(true);
+        await room.localParticipant.setMicrophoneEnabled(true);
+
+        const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+        if (camPub && camPub.track) camPub.track.attach($('selfVideo'));
+
+        // build student links
+        const base = location.origin + location.pathname;
+        const box = $('links'); box.innerHTML = '';
+        for (let i = 1; i <= count; i++) {
+          const tok = await makeToken(key, secret, 'student-' + i, 'Student ' + i, roomName, false, 4*3600);
+          const link = base + '#s=' + packPass({ u:url, t:tok, n:'Student ' + i });
+          const row = document.createElement('div'); row.className = 'link';
+          const label = document.createElement('span'); label.textContent = 'Student ' + i;
+          const inp = document.createElement('input'); inp.value = link; inp.readOnly = true;
+          const btn = document.createElement('button'); btn.className = 'ghost'; btn.textContent = 'Copy';
+          btn.addEventListener('click', async () => {
+            try { await navigator.clipboard.writeText(link); }
+            catch(e){ inp.select(); document.execCommand('copy'); }
+            btn.textContent = 'Copied';
+            setTimeout(() => btn.textContent = 'Copy', 1500);
+          });
+          row.append(label, inp, btn); box.appendChild(row);
+        }
+
+        $('teacherSetup').classList.add('hidden');
+        $('teacherLive').classList.remove('hidden');
+        // clear secret from the form
+        $('secret').value = '';
+        updateCount();
+      } catch (err) {
+        console.error(err);
+        st.textContent = 'Could not go live: ' + (err && err.message ? err.message : err);
+        st.classList.add('bad');
+        $('goLive').disabled = false;
+        if (room) { try { room.disconnect(); } catch(e){} }
+      }
+    });
+
+    let camOn = true, micOn = true;
+    $('toggleCam').addEventListener('click', async () => {
+      if (!room) return; camOn = !camOn;
+      await room.localParticipant.setCameraEnabled(camOn);
+      $('toggleCam').textContent = camOn ? 'Camera off' : 'Camera on';
+      if (camOn) {
+        const p = room.localParticipant.getTrackPublication(Track.Source.Camera);
+        if (p && p.track) p.track.attach($('selfVideo'));
+      }
+    });
+    $('toggleMic').addEventListener('click', async () => {
+      if (!room) return; micOn = !micOn;
+      await room.localParticipant.setMicrophoneEnabled(micOn);
+      $('toggleMic').textContent = micOn ? 'Mute mic' : 'Unmute mic';
+    });
+    $('endClass').addEventListener('click', () => {
+      if (room) room.disconnect();
+      location.reload();
+    });
+  }
+
+  /* ================= STUDENT ================= */
+  function startStudent(){
+    $('student').classList.remove('hidden');
+    let pass;
+    try { pass = unpackPass(hash.slice(3)); }
+    catch(e){ $('studentStatus').textContent = 'This link is broken. Ask your teacher for a new one.'; $('studentStatus').className = 'status bad'; $('joinBtn').disabled = true; return; }
+
+    let room = null;
+    const stage = $('studentStage');
+    const setStatus = (t, cls) => { $('studentStatus').textContent = t; $('studentStatus').className = 'status ' + (cls || ''); };
+
+    $('joinBtn').addEventListener('click', async () => {
+      $('joinBtn').disabled = true;
+      setStatus('Joining…');
+      try {
+        room = new Room({ adaptiveStream:true, dynacast:true });
+
+        room.on(RoomEvent.TrackSubscribed, (track) => {
+          const el = track.attach();
+          if (track.kind === 'video') { el.setAttribute('playsinline',''); el.autoplay = true; stage.innerHTML = ''; stage.appendChild(el); $('waiting').classList.add('hidden'); }
+          else { el.style.display = 'none'; document.body.appendChild(el); }
+        });
+        room.on(RoomEvent.TrackUnsubscribed, (track) => {
+          track.detach().forEach(el => el.remove());
+          if (track.kind === 'video') $('waiting').classList.remove('hidden');
+        });
+        room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+          $('soundBtn').classList.toggle('hidden', room.canPlaybackAudio);
+        });
+        room.on(RoomEvent.Disconnected, () => {
+          setStatus('Disconnected. Tap Join class to try again.', 'bad');
+          $('joinBtn').disabled = false; $('joinBtn').classList.remove('hidden');
+          $('leaveBtn').classList.add('hidden');
+        });
+
+        await room.connect(pass.u, pass.t);
+        await room.startAudio();
+        setStatus('Connected', 'ok');
+        $('joinBtn').classList.add('hidden');
+        $('leaveBtn').classList.remove('hidden');
+        $('studentSub').textContent = 'You are in the class.';
+        if (!stage.querySelector('video')) $('waiting').classList.remove('hidden');
+      } catch (err) {
+        console.error(err);
+        setStatus('Could not join: ' + (err && err.message ? err.message : err), 'bad');
+        $('joinBtn').disabled = false;
+      }
+    });
+
+    $('soundBtn').addEventListener('click', async () => { if (room) { await room.startAudio(); $('soundBtn').classList.add('hidden'); } });
+    $('leaveBtn').addEventListener('click', () => { if (room) room.disconnect(); });
+  }
+})();
+</script>
+</body>
+</html>
